@@ -8,10 +8,10 @@ A reproducible pipeline that scrapes [Habr Career](https://career.habr.com) vaca
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue?logo=python&logoColor=white)
 ![SQLite](https://img.shields.io/badge/storage-SQLite-003B57?logo=sqlite&logoColor=white)
 ![pandas](https://img.shields.io/badge/analysis-pandas-150458?logo=pandas&logoColor=white)
-![Status](https://img.shields.io/badge/status-work%20in%20progress-orange)
+![Status](https://img.shields.io/badge/status-pipeline%20%2B%204%20notebooks-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-[Why](#why-this-project) · [Findings](#key-findings) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Data model](#data-model) · [Roadmap](#roadmap)
+[Why](#why-this-project) · [Findings](#key-findings) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Notebooks](#analysis-notebooks) · [Data model](#data-model) · [Roadmap](#roadmap)
 
 </div>
 
@@ -30,15 +30,17 @@ Every number can be traced back to a saved HTML page, and re-running the pipelin
 
 ## Key findings
 
-> 🚧 **Placeholder: fill this section from the notebook once the analysis is done.**
-> Put 3–5 headline numbers here, each with its sample size, e.g.
-> *"Median salary for Middle analysts: X ₽ (n = N vacancies with a disclosed salary)."*
+Snapshot of 170 analytics vacancies from Habr Career. Details, charts and checks are in the [notebooks](#analysis-notebooks).
 
 | Question | Answer | Sample |
 | --- | --- | --- |
-| Median salary by grade | _TBD_ | _n = ?_ |
-| Top 5 skills | _TBD_ | _n = ?_ |
-| Share of vacancies with a disclosed salary | _TBD_ | _n = ?_ |
+| Share of vacancies with a disclosed salary | ≈ 13% (all in RUB) | 22 of 170 |
+| Median salary (RUB, midpoint of the range) | ≈ 240 000 ₽, mostly Senior vacancies | n = 22 |
+| Salary by grade | too few salaries per grade for firm conclusions: groups with n < 10 are only described | see notebook 02 |
+| Top skills | frequencies and confidence intervals in notebook 03 | N = 170 |
+| Remote vs. office salary | compared only if both groups have n ≥ 10, otherwise the notebook says "not enough data" | see notebook 04 |
+
+The main finding is a limitation: **only about one vacancy in eight states a salary**, so salary statistics are rough. More specializations are needed before comparing grades (see the [roadmap](#roadmap)).
 
 <!-- Add 1–2 charts from reports/figures/ and a screenshot of the BI dashboard from dashboards/ -->
 
@@ -51,12 +53,11 @@ flowchart LR
     C --> D[cleaning<br/>currency, salary, skills, text]
     D --> E[(SQLite<br/>vacancies.db)]
     E --> F[CSV export]
-    F -.-> G[Notebook<br/>pandas · matplotlib]
+    E --> G[Notebooks<br/>SQL · pandas · numpy · matplotlib]
     F -.-> H[BI dashboard]
-    E -.-> I[SQL queries]
 ```
 
-Solid arrows are implemented, dotted ones are planned. `pipeline.py` is the only module that calls the others: the fetcher knows nothing about HTML, the parser knows nothing about the network, and storage knows nothing about the website.
+Solid arrows are implemented, dotted ones are planned (the BI dashboard). `pipeline.py` is the only module that calls the others: the fetcher knows nothing about HTML, the parser knows nothing about the network, and storage knows nothing about the website.
 
 ### Design decisions worth a look
 
@@ -136,6 +137,24 @@ ORDER BY vacancies DESC
 LIMIT 10;
 ```
 
+## Analysis notebooks
+
+Notebooks in [`notebooks/`](notebooks) read `data/vacancies.db` directly (run them from that folder) and save charts to `reports/figures/`. They use the view `vacancies_analytics`, which adds `salary_mid` (midpoint of the salary range), `has_salary` and `published_date`.
+
+| Notebook | Question |
+| --- | --- |
+| `01_data_quality.ipynb` | Duplicates, missing values, how often a salary is disclosed (by grade, with confidence intervals) |
+| `02_q1_salary_by_grade.ipynb` | Salary by grade: medians, bootstrap intervals, sensitivity to the way salary is computed |
+| `03_q2_top_skills.ipynb` | Most frequent skills, differences by grade, dictionary check, SQL vs. pandas cross-check |
+| `04_q3_remote_vs_office.ipynb` | Remote share by grade and salary difference between remote and non-remote |
+
+Rules used in all of them:
+
+- only the real salary is analysed (never `predicted_salary_*`), in RUB only;
+- medians instead of means; every number comes with its sample size n;
+- groups with n < 10 are described, not interpreted;
+- the share of a skill is counted over all vacancies, and a skill counts once per vacancy.
+
 ## Data model
 
 One row per vacancy in the `vacancies` table:
@@ -155,7 +174,7 @@ One row per vacancy in the `vacancies` table:
 
 Missing values are stored as `NULL`, never as `0` or an empty string. The schema lives in [`sqlite.sql`](sqlite.sql).
 
-Skills are normalized: each skill is stored once in `skills`, and `vacancy_skills` links skills to vacancies (many-to-many). That makes "top skills" a plain `JOIN` + `GROUP BY` and lets BI tools use them directly. `vacancy_queries` records which search query found a vacancy and will be filled once several specializations are collected.
+Skills are normalized: each skill is stored once in `skills`, and `vacancy_skills` links skills to vacancies (many-to-many). That makes "top skills" a plain `JOIN` + `GROUP BY` and lets BI tools use them directly. `vacancy_queries` records which search query found a vacancy; it is created but still empty until several specializations are collected. The view `vacancies_analytics` (see [`sqlite.sql`](sqlite.sql)) is what the notebooks query.
 
 ```mermaid
 erDiagram
@@ -201,12 +220,11 @@ habr-vacancies/
 │   ├── dictionaries/    # skills_dictionary.json (alias -> skill)
 │   ├── raw/             # saved HTML (listings/, vacancies/), git-ignored
 │   └── processed/       # CSV export for pandas and BI
-├── sqlite.sql           # database schema
+├── sqlite.sql           # database schema and the analytics view
 ├── tests/               # saved pages for parser checks
 ├── docs/                # notes on the site structure
-├── notebooks/           # analysis (planned)
-├── sql/                 # analytical queries (planned)
-├── reports/figures/     # charts for this README (planned)
+├── notebooks/           # 01–04: data quality, salary, skills, remote
+├── reports/figures/     # charts saved by the notebooks
 └── dashboards/          # BI screenshots and project file (planned)
 ```
 
@@ -216,15 +234,16 @@ habr-vacancies/
 | --- | --- |
 | Collection | `requests`, `BeautifulSoup` + `lxml`, `fake-headers`, `python-dotenv` |
 | Storage | SQLite (`sqlite3`), plain SQL |
-| Processing | `pandas` |
-| Planned | `numpy`, `matplotlib`, a BI tool for the dashboard |
+| Analysis | `pandas`, `numpy`, `matplotlib`, Jupyter |
+| Planned | a BI tool for the dashboard |
 
 ## Limitations (read before trusting the numbers)
 
 - The dataset is a **snapshot** of one site on the date in `scraped_at`, not the whole market.
 - **Many vacancies do not disclose a salary.** Salary statistics describe only those that do, and they may differ from the rest.
 - Salaries are compared **within one currency** (RUB by default).
-- Skills found in descriptions depend on the dictionary: a skill missing from it is not detected.
+- Skills found in descriptions depend on the dictionary: a skill missing from it is not detected. Short names (`r`, `go`) are the riskiest and are checked by hand in notebook 03.
+- With about 20 salaries, grade-level and remote/office comparisons are weak; the notebooks say so instead of forcing a conclusion.
 - Every statistic is reported together with its sample size; small groups are not interpreted.
 
 ## Responsible scraping
@@ -238,10 +257,11 @@ This is an educational project. It reads only public pages, waits between reques
 - [x] `Vacancy` model, cleaning and the skills dictionary
 - [x] SQLite storage with idempotent upsert and CSV export
 - [x] Normalized `skills` / `vacancy_skills` tables
-- [ ] Several specializations (data, BI, product, system analyst)
+- [ ] Several specializations (data, BI, product, system analyst), filling `vacancy_queries`
 - [ ] Logging and skipping of broken pages
-- [ ] Analysis notebook (salary by grade, top skills, remote vs office)
-- [ ] SQL queries cross-checked against pandas
+- [x] Notebooks 01–04: data quality, salary by grade, top skills, remote vs office
+- [x] SQL vs. pandas cross-check for the skill counts (notebook 03)
+- [ ] Salary vs. skills (needs at least 80–100 vacancies with a salary)
 - [ ] BI dashboard with filters
 - [ ] Parser tests on saved pages
 
